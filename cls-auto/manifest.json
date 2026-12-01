@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tóm tắt CLS",
-  "version": "2.0.8",
+  "version": "2.0.11",
   "description": "Quét, gộp tự động bảng xét nghiệm, CDHA, phím tắt Alt+Q.",
   "icons": {
     "128": "icon.png"
@@ -27,6 +27,15 @@
       ],
       "js": ["bridge.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://172.16.0.7/*"
+      ],
+      "js": ["his_xhr_hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
     },
     {
       "matches": [

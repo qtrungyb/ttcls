@@ -11,7 +11,7 @@
 
   const MERGE_PRIORITY = {
     CTM: 1, SHM: 2, ĐGĐ: 3, XN: 4, MD: 5, ĐM: 6, VSS: 7, KM: 8, VS: 9, TPTNT: 10,
-    CĐHA: 11, TDCN: 12
+    CĐHA: 11, TDCN: 12, CK: 13
   };
   const DEFAULT_PRIORITY = 9;
 
@@ -43,7 +43,7 @@
   const DEMOGRAPHIC_TAIL_RE = /\s+(?:ở|cho|của)?\s*(?:nam(?:\s+giới)?|nữ(?:\s+giới)?|người\s+lớn|trẻ\s+em|sơ\s+sinh|phụ\s+nữ(?:\s+có\s+thai)?)(?:\s*(?:từ|dưới|trên|>=|<=|>|<)?\s*\d[\d.,\s\-–]*(?:tuổi|tháng|ngày)?)?$/i;
   const AGE_RANGE_TAIL_RE = /\s+(?:từ|dưới|trên)?\s*\d+\s*[-–]\s*\d+\s*(?:tuổi|tháng)\b.*$/i;
   const VERBOSE_PREFIX_RE = /^(?:định\s*lượng|định\s*tính|đo\s*hoạt\s*độ|hoạt\s*độ|nồng\s*độ)\s+/i;
-  const GENERIC_IMG_RE = /^(cđha|tdcn|siêu âm|chụp x-quang|x-quang|điện tim|nội soi)$/i;
+  const GENERIC_IMG_RE = /^(cđha|tdcn|ck|khám chuyên khoa|siêu âm|chụp x-quang|x-quang|điện tim|nội soi)$/i;
 
   function escapeHtml(str) {
     return str ? String(str).replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m])) : '';
@@ -78,7 +78,7 @@
     if (!VERBOSE_PREFIX_RE.test(s)) return s;
     s = s.replace(VERBOSE_PREFIX_RE, '').trim();
     if (s && s[0] === s[0].toLowerCase() && s[0] !== s[0].toUpperCase()) {
-      s = s[0].toUpperCase() + s.slice(1);
+      s = s[0].toUpperCase() + s[0].slice(1);
     }
     return s || name;
   }
@@ -134,7 +134,7 @@
     function isValidLabValue(val, refCol = '') {
       const v = String(val || '').trim();
       if (!v) return false;
-      if (refCol === 'CĐHA' || refCol === 'TDCN') return true;
+      if (refCol === 'CĐHA' || refCol === 'TDCN' || refCol === 'CK') return true;
       if (DATE_TIME_RE.test(v) || META_VAL_RE.test(v) || SERVICE_LIST_VAL_RE.test(v)) return false;
       return NUM_VAL_RE.test(v) || QUAL_VAL_RE.test(v);
     }
@@ -234,7 +234,7 @@
 
       const nameTrim = name.replace(/:$/, '').replace(/\s+/g, ' ').trim();
       const cleanedName = cleanName(nameTrim).replace(/\s+/g, ' ').trim();
-      const isImgRow = refRange === 'CĐHA' || refRange === 'TDCN';
+      const isImgRow = refRange === 'CĐHA' || refRange === 'TDCN' || refRange === 'CK';
       if (
         !cleanedName ||
         !value ||
@@ -272,7 +272,7 @@
   }
 
   function getShortServiceLabel(serviceName, rows) {
-    if ((rows || []).length > 0 && rows.every((r) => r.refRange === 'CĐHA' || r.refRange === 'TDCN')) {
+    if ((rows || []).length > 0 && rows.every((r) => r.refRange === 'CĐHA' || r.refRange === 'TDCN' || r.refRange === 'CK')) {
       return rows[0].refRange;
     }
     const names = (rows || []).map((r) => r.cleanName.toLowerCase()).join(' | ');
@@ -323,7 +323,7 @@
       if (s.resultTime && resultTime && s.resultTime !== resultTime) return false;
       const sRows = Array.isArray(s.rows) ? s.rows : parseInputToRows(s.rawText);
 
-      if (label === 'CĐHA' || label === 'TDCN') {
+      if (label === 'CĐHA' || label === 'TDCN' || label === 'CK') {
         const oldName = sRows[0]?.cleanName || '';
         const newName = rows[0]?.cleanName || '';
         if (!oldName || !newName || isGenericImgName(newName)) return false;
@@ -347,13 +347,13 @@
     const showUnit = Boolean(settings?.showUnit);
     const showAbbr = settings?.showAbbr !== false;
     const copyFormat = settings?.copyFormat || 'comma';
-    const isAllConclusion = rows.length > 0 && rows.every((r) => r.refRange === 'CĐHA' || r.refRange === 'TDCN');
+    const isAllConclusion = rows.length > 0 && rows.every((r) => r.refRange === 'CĐHA' || r.refRange === 'TDCN' || r.refRange === 'CK');
 
     const htmlParts = [];
     const plainParts = [];
     for (const r of rows) {
       if (!r.value || r.value.trim().toLowerCase() === '- neg') continue;
-      const isConclusion = r.refRange === 'CĐHA' || r.refRange === 'TDCN';
+      const isConclusion = r.refRange === 'CĐHA' || r.refRange === 'TDCN' || r.refRange === 'CK';
       const mappedAbbr = showAbbr && abbrMap ? abbrMap[r.cleanName] : '';
       const shortened = (!isConclusion && showAbbr && !mappedAbbr) ? shortenVerboseName(r.cleanName) : r.cleanName;
       const isAbbr = Boolean(mappedAbbr) || shortened !== r.cleanName;
@@ -406,7 +406,7 @@
     const htmlBlocks = [];
     const plainBlocks = [];
     for (const g of outputGroups) {
-      if (g.label === 'CĐHA' || g.label === 'TDCN') {
+      if (g.label === 'CĐHA' || g.label === 'TDCN' || g.label === 'CK') {
         for (const r of g.rows) {
           const { html, plain } = formatRows([r], settings, abbrMap);
           if (!plain) continue;
