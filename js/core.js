@@ -431,7 +431,7 @@ window.CLS.PANEL_ORDER = ['HuyetHoc', 'SinhHoa', 'DongMau', 'MienDich', 'NuocTie
     const plainParts = [];
     for (const r of rows) {
       if (!r.value || r.value.trim().toLowerCase() === '- neg') continue;
-      const isConclusion = r.refRange === 'CĐHA' || r.refRange === 'TDCN';
+      const isConclusion = r.refRange === 'CĐHA' || r.refRange === 'TDCN' || r.refRange === 'CK';
       const abbr = state.showAbbr ? state.currentAbbrMap[r.cleanName] : '';
       const name = abbr || r.cleanName;
       const sep = isConclusion ? ': ' : (SEP_INNER[name] || ' ');

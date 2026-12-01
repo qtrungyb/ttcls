@@ -268,7 +268,7 @@ window.CLS = window.CLS || {};
         } else {
           webMergeChips.innerHTML = state.mergedSheets.map((s, idx) => {
             const tip = [s.serviceName || s.label, s.resultTime].filter(Boolean).join(' — ');
-            const isImg = s.label === 'CĐHA' || s.label === 'TDCN';
+            const isImg = s.label === 'CĐHA' || s.label === 'TDCN' || s.label === 'CK';
             const chipLabel = isImg && s.rows[0]?.cleanName ? s.rows[0].cleanName : s.label;
             const chipCount = isImg ? '' : `<span class="web-merge-chip-count">(${s.rows.length})</span>`;
             const grpCls = getWebChipGroupClass(s.label);
@@ -1283,7 +1283,7 @@ window.CLS = window.CLS || {};
     }
 	/* ---------- Gợi ý cài đặt & Tự kiểm tra phiên bản Extension ---------- */
     (function initExtensionPrompt() {
-      let latestVersion = '2.0.8'; // Bản dự phòng nếu repo không đẩy kèm thư mục cls-auto/
+      let latestVersion = '2.0.10'; // Bản dự phòng nếu repo không đẩy kèm thư mục cls-auto/
       const EXT_ZIP_FILE = 'cls-auto.zip';
 
       const extBanner = document.getElementById('extBanner');
