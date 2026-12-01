@@ -1,152 +1,271 @@
 @echo off
 chcp 65001 >nul
+title Dong goi tien ich Tom tat CLS
 set "BAT_FILE=%~f0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Expression (([System.IO.File]::ReadAllText($env:BAT_FILE, [System.Text.Encoding]::UTF8) -split ('###'+'PS'+'###'), 2)[1])"
+set "ROOT_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$c = Get-Content -LiteralPath $env:BAT_FILE -Raw -Encoding UTF8; $i = $c.IndexOf('#___PS_' + 'START___'); if ($i -lt 0) { Write-Host 'Loi: khong tim thay doan script PowerShell!' -ForegroundColor Red; exit 1 }; & ([scriptblock]::Create($c.Substring($i)))"
 echo.
 pause
-exit /b %errorlevel%
+exit /b
 
-###PS###
+#___PS_START___
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$Host.UI.RawUI.WindowTitle = 'Dong goi - Cap nhat phien ban - Tom tat CLS'
-
-$rootDir   = Split-Path -Parent $env:BAT_FILE
-$extDir    = Join-Path $rootDir 'cls-auto'
-$manifest  = Join-Path $extDir  'manifest.json'
-$popupHtml = Join-Path $extDir  'popup.html'
-$mainJs    = Join-Path $rootDir 'js\main.js'
-$zipFile   = Join-Path $rootDir 'cls-auto.zip'
-
-function Get-SafeTempDir {
-  try {
-    $fso = New-Object -ComObject Scripting.FileSystemObject
-    return $fso.GetFolder($env:TEMP).Path
-  } catch {
-    return [System.IO.Path]::GetTempPath().TrimEnd('\')
-  }
-}
-
-if (-not (Test-Path -LiteralPath $manifest)) {
-  Write-Host "[LOI] Khong tim thay: $manifest" -ForegroundColor Red
-  Write-Host 'Hay dat DongGoi_CLS.bat o thu muc goc chua thu muc cls-auto!'
-  exit 1
-}
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[Console]::InputEncoding  = $utf8NoBom
+[Console]::OutputEncoding = $utf8NoBom
 
 try {
-  $raw = [System.IO.File]::ReadAllText($manifest, [System.Text.Encoding]::UTF8)
-  $m = $raw | ConvertFrom-Json
-  $curVer = [string]$m.version
-  $v = [version]$curVer
-  $nextBuild = if ($v.Build -lt 0) { 1 } else { $v.Build + 1 }
-  $suggestVer = "$($v.Major).$($v.Minor).$nextBuild"
-} catch {
-  Write-Host "[LOI] Khong doc duoc truong version trong manifest.json: $($_.Exception.Message)" -ForegroundColor Red
-  exit 1
-}
+    $rootDir = $env:ROOT_DIR.TrimEnd('\')
+    $clsDir  = Join-Path $rootDir 'cls-auto'
 
-Write-Host '========================================================'
-Write-Host '  DONG GOI TIEN ICH TOM TAT CLS (cls-auto.zip)'
-Write-Host '========================================================'
-Write-Host "  Thu muc goc   : $rootDir"
-Write-Host "  Phien ban cu  : v$curVer"
-Write-Host "  Goi y ban moi : v$suggestVer"
-Write-Host '--------------------------------------------------------'
+    # Neu dat DongGoi_CLS.bat truc tiep ben trong thu muc cls-auto
+    if (-not (Test-Path -LiteralPath (Join-Path $clsDir 'manifest.json'))) {
+        if (Test-Path -LiteralPath (Join-Path $rootDir 'manifest.json')) {
+            $clsDir  = $rootDir
+            $rootDir = Split-Path -Parent $rootDir
+        } else {
+            throw "Khong tim thay 'cls-auto\manifest.json' tai: $rootDir"
+        }
+    }
 
-while ($true) {
-  $inputVer = Read-Host "Nhap phien ban moi (Enter = $suggestVer, hoac $curVer de dong goi lai)"
-  $newVer = if ([string]::IsNullOrWhiteSpace($inputVer)) { $suggestVer } else { $inputVer.Trim() }
+    $manifestPath = Join-Path $clsDir 'manifest.json'
+    $popupPath    = Join-Path $clsDir 'popup.html'
+    $mainJsPath   = Join-Path $rootDir 'main.js'
+    $zipPath      = Join-Path $rootDir 'cls-auto.zip'
+    $backupDir    = Join-Path $rootDir '_backup_cls'
 
-  if ($newVer -notmatch '^\d+\.\d+\.\d+$') {
-    Write-Host '[LOI] Dinh dang phien ban phai la X.Y.Z (vi du: 2.0.7). Vui long nhap lai.' -ForegroundColor Yellow
-    continue
-  }
-  if ([version]$newVer -lt [version]$curVer) {
-    Write-Host "[CANH BAO] Khong cho phep ha cap nguoc (v$newVer < v$curVer)! Vui long nhap lai." -ForegroundColor Yellow
-    continue
-  }
-  break
-}
+    Write-Host '=====================================================' -ForegroundColor Cyan
+    Write-Host '          DONG GOI TIEN ICH TOM TAT CLS              ' -ForegroundColor Cyan
+    Write-Host '=====================================================' -ForegroundColor Cyan
+    Write-Host "Thu muc nguon : $clsDir"
+    Write-Host "Tep dich      : $zipPath"
+    Write-Host ''
 
-$tmpZip = Join-Path $rootDir ('.cls-auto_build_' + (Get-Random) + '.zip')
+    # 1. Kiem tra cac tep cot loi trong cls-auto
+    $requiredFiles = @(
+        'manifest.json',
+        'background.js',
+        'shared_cls.js',
+        'his_xhr_hook.js',
+        'his_watcher.js',
+        'offscreen.html',
+        'offscreen.js',
+        'lib\pdf.min.js',
+        'lib\pdf.worker.min.js',
+        'popup.html',
+        'bridge.js',
+        'icon.png'
+    )
 
-try {
-  Write-Host ''
-  Write-Host "[1/3] Dong bo phien ban v$newVer..."
-  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $missing = @()
+    foreach ($rel in $requiredFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $clsDir $rel))) {
+            $missing += $rel
+        }
+    }
 
-  $c = [System.IO.File]::ReadAllText($manifest, [System.Text.Encoding]::UTF8)
-  $c = [regex]::Replace($c, '"version"\s*:\s*"[^"]+"', ('"version": "' + $newVer + '"'), 1)
-  [System.IO.File]::WriteAllText($manifest, $c, $utf8NoBom)
-  Write-Host '  + Da cap nhat cls-auto\manifest.json'
+    if ($missing.Count -gt 0) {
+        Write-Host '[CANH BAO] Thieu cac tep sau trong cls-auto:' -ForegroundColor Yellow
+        foreach ($m in $missing) { Write-Host "  - $m" -ForegroundColor Yellow }
+        $ansMiss = Read-Host 'Van tiep tuc dong goi? (Y/N)'
+        if ($ansMiss -notmatch '^[Yy]$') {
+            Write-Host 'Da huy dong goi.' -ForegroundColor Yellow
+            exit 0
+        }
+    }
 
-  if (Test-Path -LiteralPath $popupHtml) {
-    $p = [System.IO.File]::ReadAllText($popupHtml, [System.Text.Encoding]::UTF8)
-    $p = [regex]::Replace($p, '(<span\s+id="verText">)v?[^<]+(</span>)', ('${1}v' + $newVer + '${2}'))
-    [System.IO.File]::WriteAllText($popupHtml, $p, $utf8NoBom)
-    Write-Host '  + Da cap nhat cls-auto\popup.html'
-  }
+    # 2. Doc va kiem tra phien ban hien tai
+    $manifestRaw = [System.IO.File]::ReadAllText($manifestPath, $utf8NoBom)
+    try {
+        $manifestObj = $manifestRaw | ConvertFrom-Json
+    } catch {
+        throw "manifest.json bi loi cu phap JSON: $($_.Exception.Message)"
+    }
 
-  if (Test-Path -LiteralPath $mainJs) {
-    $j = [System.IO.File]::ReadAllText($mainJs, [System.Text.Encoding]::UTF8)
-    $j = [regex]::Replace($j, '(let\s+latestVersion\s*=\s*[''"])[^''"]+([''"])', ('${1}' + $newVer + '${2}'))
-    [System.IO.File]::WriteAllText($mainJs, $j, $utf8NoBom)
-    Write-Host '  + Da cap nhat js\main.js'
-  }
+    $oldVer = [string]$manifestObj.version
+    if (-not $oldVer) { throw 'Khong doc duoc truong "version" trong manifest.json.' }
 
-  Write-Host ''
-  Write-Host '[2/3] Sao luu ban cu va dong goi cls-auto.zip...'
-  $safeTemp = Get-SafeTempDir
-  $bakZip = Join-Path $safeTemp 'cls-auto_backup_prev.zip'
+    # Goi y tang so phien ban cuoi (vd 2.0.9 -> 2.0.10)
+    $parts = $oldVer.Split('.')
+    $suggestedVer = $oldVer
+    $lastNum = 0
+    if ([int]::TryParse($parts[$parts.Length - 1], [ref]$lastNum)) {
+        $parts[$parts.Length - 1] = [string]($lastNum + 1)
+        $suggestedVer = $parts -join '.'
+    }
 
-  if ([System.IO.File]::Exists($tmpZip)) { [System.IO.File]::Delete($tmpZip) }
-  if ([System.IO.File]::Exists($zipFile)) {
-    try { [System.IO.File]::Copy($zipFile, $bakZip, $true) } catch {}
-  }
+    Write-Host "Phien ban hien tai : $oldVer" -ForegroundColor Green
+    $inputVer = (Read-Host "Nhap phien ban moi (Enter = giu $oldVer, go 'n' = $suggestedVer)").Trim()
 
-  $items = @(Get-ChildItem -LiteralPath $extDir -Force | Where-Object {
-    $_.Name -notin @('.DS_Store', 'Thumbs.db') -and $_.Extension -notin @('.bak', '.tmp', '.zip')
-  })
-  if ($items.Count -eq 0) { throw 'Thu muc cls-auto dang trong!' }
-
-  Compress-Archive -LiteralPath @($items | ForEach-Object { $_.FullName }) -DestinationPath $tmpZip -CompressionLevel Optimal -Force
-  if ([System.IO.File]::Exists($zipFile)) { [System.IO.File]::Delete($zipFile) }
-  [System.IO.File]::Move($tmpZip, $zipFile)
-
-  $kb = [math]::Round((Get-Item -LiteralPath $zipFile).Length / 1KB, 1)
-  Write-Host "  + Dong goi thanh cong: cls-auto.zip ($kb KB)" -ForegroundColor Green
-
-  Write-Host ''
-  Write-Host '[3/3] Kiem tra day len GitHub...'
-  if (-not (Test-Path -LiteralPath (Join-Path $rootDir '.git'))) {
-    Write-Host '  - Khong phat hien .git trong thu muc nay, da hoan tat dong goi cuc bo.'
-  } else {
-    $doPush = Read-Host "Ban co muon git commit va push v$newVer len GitHub ngay khong? (y/N)"
-    if ($doPush -match '^[yY]$') {
-      Push-Location $rootDir
-      try {
-        git add -A
-        git commit -m "Release CLS v$newVer"
-        git push
-      } finally {
-        Pop-Location
-      }
+    if ([string]::IsNullOrWhiteSpace($inputVer)) {
+        $newVer = $oldVer
+    } elseif ($inputVer -match '^[Nn]$') {
+        $newVer = $suggestedVer
     } else {
-      Write-Host '  - Bo qua git push. Ban co the tu day len GitHub sau.'
+        $newVer = $inputVer
     }
-  }
 
-  Write-Host ''
-  Write-Host '========================================================'
-  Write-Host "  HOAN TAT! Phien ban hien tai: v$newVer" -ForegroundColor Green
-  Write-Host "  File xuat: $zipFile"
-  Write-Host '========================================================'
-} catch {
-  try {
-    if ($tmpZip -and [System.IO.File]::Exists($tmpZip)) {
-      [System.IO.File]::Delete($tmpZip)
+    if ($newVer -notmatch '^\d+(\.\d+){1,3}$') {
+        throw "Phien ban '$newVer' khong hop le (can dang X.Y hoac X.Y.Z)."
     }
-  } catch {}
-  Write-Host "[LOI] $($_.Exception.Message)" -ForegroundColor Red
-  exit 1
+
+    # Chong ha cap phien ban ngoai y muon
+    if ([version]$newVer -lt [version]$oldVer) {
+        Write-Host "[CANH BAO] Phien ban moi ($newVer) NHO HON hien tai ($oldVer)!" -ForegroundColor Red
+        $ansDown = Read-Host 'Ban co chac chan muon ha cap? (Y/N)'
+        if ($ansDown -notmatch '^[Yy]$') {
+            Write-Host 'Da huy dong goi.' -ForegroundColor Yellow
+            exit 0
+        }
+    }
+
+    # 3. Dong bo phien ban vao manifest.json, popup.html va main.js
+    if ($newVer -ne $oldVer) {
+        $escOld = [regex]::Escape($oldVer)
+
+        # 3a. manifest.json
+        $newManifestRaw = [regex]::Replace(
+            $manifestRaw,
+            '("version"\s*:\s*")([^"]+)(")',
+            { param($m) $m.Groups[1].Value + $newVer + $m.Groups[3].Value },
+            1
+        )
+        $null = $newManifestRaw | ConvertFrom-Json
+        [System.IO.File]::WriteAllText($manifestPath, $newManifestRaw, $utf8NoBom)
+        Write-Host "  [OK] Cap nhat manifest.json -> $newVer" -ForegroundColor Green
+
+        # 3b. popup.html
+        if (Test-Path -LiteralPath $popupPath) {
+            $popupRaw = [System.IO.File]::ReadAllText($popupPath, $utf8NoBom)
+            $popupNew = [regex]::Replace($popupRaw, "(?<![0-9.])$escOld(?![0-9.])", $newVer)
+            if ($popupNew -ne $popupRaw) {
+                [System.IO.File]::WriteAllText($popupPath, $popupNew, $utf8NoBom)
+                Write-Host "  [OK] Cap nhat popup.html -> $newVer" -ForegroundColor Green
+            }
+        }
+
+        # 3c. main.js (chi sua tren cac dong khai bao phien ban / link cls-auto.zip)
+        if (Test-Path -LiteralPath $mainJsPath) {
+            $mainLines = [System.IO.File]::ReadAllLines($mainJsPath, $utf8NoBom)
+            $mainChanged = $false
+            for ($idx = 0; $idx -lt $mainLines.Length; $idx++) {
+                $ln = $mainLines[$idx]
+                if ($ln -match "(?i)(version|ext_ver|cls-auto|\.zip|v$escOld)") {
+                    $updatedLn = [regex]::Replace($ln, "(?<![0-9.])$escOld(?![0-9.])", $newVer)
+                    if ($updatedLn -ne $ln) {
+                        $mainLines[$idx] = $updatedLn
+                        $mainChanged = $true
+                    }
+                }
+            }
+            if ($mainChanged) {
+                [System.IO.File]::WriteAllText($mainJsPath, ($mainLines -join "`r`n"), $utf8NoBom)
+                Write-Host "  [OK] Cap nhat main.js -> $newVer" -ForegroundColor Green
+            }
+        }
+    }
+
+    # 4. Sao luu cls-auto.zip cu (neu co)
+    if (Test-Path -LiteralPath $zipPath) {
+        if (-not (Test-Path -LiteralPath $backupDir)) {
+            $null = New-Item -ItemType Directory -Path $backupDir -Force
+        }
+        $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+        $bakFile = Join-Path $backupDir "cls-auto_v${oldVer}_${stamp}.zip"
+        Copy-Item -LiteralPath $zipPath -Destination $bakFile -Force
+        Write-Host "  [OK] Da sao luu ban cu: _backup_cls\$(Split-Path -Leaf $bakFile)" -ForegroundColor DarkGray
+    }
+
+    # 5. Quet toan bo tep trong cls-auto (bao gom thu muc con nhu lib\) va loai tep rac
+    $skipExts   = @('.bak', '.tmp', '.log', '.zip', '.bat', '.cmd', '.ps1')
+    $skipNames  = @('thumbs.db', '.ds_store', 'desktop.ini')
+    $skipDirRe  = '(^|\\)(\.git|node_modules|_backup[^\\]*)(\\|$)'
+    $skipNameRe = '(?i)(_backup|_old| - copy\b)'
+
+    $allFiles = Get-ChildItem -LiteralPath $clsDir -Recurse -File | Where-Object {
+        $rel = $_.FullName.Substring($clsDir.Length).TrimStart('\')
+        $ext = $_.Extension.ToLowerInvariant()
+        $nm  = $_.Name.ToLowerInvariant()
+        (-not ($rel -match $skipDirRe)) -and
+        (-not ($skipExts -contains $ext)) -and
+        (-not ($skipNames -contains $nm)) -and
+        (-not ($_.Name -match $skipNameRe))
+    } | Sort-Object FullName
+
+    if ($allFiles.Count -eq 0) {
+        throw "Khong co tep nao hop le trong '$clsDir' de dong goi."
+    }
+
+    # 6. Nen thanh cls-auto.zip (giu nguyen cau truc thu muc, dung dau '/' chuan)
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+    if (Test-Path -LiteralPath $zipPath) {
+        Remove-Item -LiteralPath $zipPath -Force
+    }
+
+    # Doi thanh $true neu muon ben trong cls-auto.zip co them thu muc boc ngoai "cls-auto/"
+    $wrapInFolder = $false
+
+    Write-Host ''
+    Write-Host "Dang nen $($allFiles.Count) tep vao cls-auto.zip..." -ForegroundColor Cyan
+
+    $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in $allFiles) {
+            $rel = $f.FullName.Substring($clsDir.Length).TrimStart('\').Replace('\', '/')
+            $entryName = if ($wrapInFolder) { "cls-auto/$rel" } else { $rel }
+            $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip,
+                $f.FullName,
+                $entryName,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            )
+            Write-Host "  + $entryName" -ForegroundColor Gray
+        }
+    } finally {
+        $zip.Dispose()
+    }
+
+    $zipSizeKB = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
+    Write-Host ''
+    Write-Host "HOAN TAT! Da dong goi cls-auto.zip (v$newVer - $($allFiles.Count) tep - $zipSizeKB KB)" -ForegroundColor Green
+
+    # 7. Tuy chon day len GitHub
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($gitCmd -and (Test-Path -LiteralPath (Join-Path $rootDir '.git'))) {
+        Write-Host ''
+        $ansGit = Read-Host 'Day ban cap nhat len GitHub luon khong? (Y/N)'
+        if ($ansGit -match '^[Yy]$') {
+            Push-Location -LiteralPath $rootDir
+            try {
+                $toStage = @('cls-auto', 'cls-auto.zip')
+                if (Test-Path -LiteralPath $mainJsPath) { $toStage += 'main.js' }
+
+                & git add -- @toStage
+                $status = & git status --porcelain -- @toStage
+                if (-not $status) {
+                    Write-Host 'Khong co thay doi moi de commit.' -ForegroundColor Yellow
+                } else {
+                    $defMsg = "Release CLS extension v$newVer"
+                    $msg = (Read-Host "Nhap mo ta commit (Enter = '$defMsg')").Trim()
+                    if (-not $msg) { $msg = $defMsg }
+
+                    & git commit -m $msg
+                    if ($LASTEXITCODE -ne 0) { throw 'git commit that bai.' }
+
+                    & git push
+                    if ($LASTEXITCODE -ne 0) { throw 'git push that bai.' }
+
+                    Write-Host '[OK] Da day len GitHub thanh cong!' -ForegroundColor Green
+                }
+            } finally {
+                Pop-Location
+            }
+        }
+    }
+} catch {
+    Write-Host ''
+    Write-Host "[LOI] $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
